@@ -1,0 +1,65 @@
+import ts from "typescript";
+
+export const MAX_STATIC_CODE_LENGTH = 20_000;
+export type StaticLanguage = "javascript" | "typescript";
+
+export interface StaticDiagnostic {
+  code: number;
+  kind: "syntax" | "unused";
+  line: number;
+  column: number;
+  message: string;
+}
+export interface StaticAnalysisResult {
+  language: StaticLanguage;
+  diagnostics: StaticDiagnostic[];
+  truncated: boolean;
+}
+
+const UNUSED_CODES = new Set([6133, 6192, 6196, 6198, 6199]);
+
+// Analyze exactly one virtual module, without reading imports or executing code.
+export function analyzeStaticCode(code: string, language: StaticLanguage): StaticAnalysisResult {
+  const name = language === "javascript" ? "snippet.js" : "snippet.ts";
+  const options: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleDetection: ts.ModuleDetectionKind.Force,
+    noLib: true,
+    noResolve: true,
+    types: [],
+    allowJs: true,
+    checkJs: true,
+    noUnusedLocals: true,
+    noUnusedParameters: true,
+  };
+  const host: ts.CompilerHost = {
+    getSourceFile: (filename, sourceOptions) => filename === name
+      ? ts.createSourceFile(name, code, sourceOptions, true) : undefined,
+    getDefaultLibFileName: () => "",
+    writeFile() {},
+    getCurrentDirectory: () => "",
+    getDirectories: () => [],
+    fileExists: filename => filename === name,
+    readFile: filename => filename === name ? code : undefined,
+    getCanonicalFileName: filename => filename,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+  };
+  const program = ts.createProgram([name], options, host);
+  const file = program.getSourceFile(name)!;
+  const syntax = program.getSyntacticDiagnostics(file);
+  // A malformed AST can yield misleading unused-symbol diagnostics.
+  const diagnostics = syntax.length
+    ? syntax.map(d => ({ d, kind: "syntax" as const }))
+    : program.getSemanticDiagnostics(file).filter(d => UNUSED_CODES.has(d.code))
+      .map(d => ({ d, kind: "unused" as const }));
+  const findings = diagnostics.map(({ d, kind }) => {
+    const position = file.getLineAndCharacterOfPosition(d.start ?? 0);
+    return {
+      code: d.code, kind, line: position.line + 1, column: position.character + 1,
+      message: ts.flattenDiagnosticMessageText(d.messageText, " "),
+    };
+  }).sort((a, b) => a.line - b.line || a.column - b.column || a.code - b.code);
+  return { language, diagnostics: findings.slice(0, 100), truncated: findings.length > 100 };
+}

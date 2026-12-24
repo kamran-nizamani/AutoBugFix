@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Play, Sparkles, Shield, Zap, BookOpen, Layers, Check, Copy, Ticket } from "lucide-react";
 import { motion } from "motion/react";
 import { AIAnalysisResult, Severity } from "../types";
+import type { StaticAnalysisResult } from "../lib/static-analysis";
 
 interface AIBugDetectorProps {
   onAddTicket: (ticketData: {
@@ -46,21 +47,28 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
   const [profile, setProfile] = useState<"general" | "security" | "performance" | "readability">("general");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [result, setResult] = useState<AIAnalysisResult | null>(null);
+  const [staticResult, setStaticResult] = useState<StaticAnalysisResult | null>(null);
+  const [scanMode, setScanMode] = useState<"ai" | "static">("ai");
   const [error, setError] = useState<string | null>(null);
   const [rawResponse, setRawResponse] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [ticketCreated, setTicketCreated] = useState(false);
 
-  const handleAnalyze = async () => {
+  const staticSupported = language === "javascript" || language === "typescript";
+  const handleAnalyze = async (mode: "ai" | "static" = "ai") => {
+    if (mode === "static" && !staticSupported) return;
+    setScanMode(mode);
+    setResult(null);
+    setStaticResult(null);
     setIsAnalyzing(true);
     setError(null);
     setRawResponse(null);
     setTicketCreated(false);
     try {
-      const response = await fetch("/api/analyze", {
+      const response = await fetch(mode === "static" ? "/api/analyze/static" : "/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, profile, language }),
+        body: JSON.stringify(mode === "static" ? { code, language } : { code, profile, language }),
       });
 
       const responseText = await response.text();
@@ -86,10 +94,11 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
         data = JSON.parse(responseText);
       } catch {
         setRawResponse(responseText);
-        throw new Error("Invalid diagnostics response received from the AI service.");
+        throw new Error("Invalid diagnostics response received.");
       }
 
-      setResult(data);
+      if (mode === "static") setStaticResult(data);
+      else setResult(data);
     } catch (err: any) {
       setError(err.message || "An unexpected error occurred.");
     } finally {
@@ -225,7 +234,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
           />
         </div>
 
-        <div className="p-3 bg-[#0F172A] border-t border-[#1E293B] flex items-center justify-between">
+        <div className="p-3 bg-[#0F172A] border-t border-[#1E293B] flex flex-wrap gap-2 items-center justify-between">
           <button
             id="clear-code-btn"
             onClick={() => setCode("")}
@@ -235,8 +244,18 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
           </button>
 
           <button
+            id="trigger-static-analysis-btn"
+            onClick={() => handleAnalyze("static")}
+            disabled={isAnalyzing || !code.trim() || !staticSupported}
+            title="JavaScript/TypeScript syntax and unused declarations; no AI provider"
+            className="px-3 py-2 border border-cyan-700 text-cyan-300 hover:bg-cyan-950 disabled:opacity-40 font-bold rounded text-xs"
+          >
+            Static Scan (JS/TS)
+          </button>
+
+          <button
             id="trigger-analysis-btn"
-            onClick={handleAnalyze}
+            onClick={() => handleAnalyze("ai")}
             disabled={isAnalyzing || !code.trim()}
             className="px-4 py-2 bg-white text-black hover:bg-cyan-500 disabled:bg-slate-800 disabled:text-slate-500 font-bold rounded text-xs flex items-center gap-2 uppercase tracking-widest transition cursor-pointer"
           >
@@ -248,7 +267,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             ) : (
               <>
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Scan for Bugs</span>
+                <span>AI Scan</span>
               </>
             )}
           </button>
@@ -265,7 +284,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             </div>
             <h3 className="text-sm font-bold text-white uppercase tracking-wider">Synthesizing Code Diagnostics</h3>
             <p className="text-slate-400 text-xs max-w-sm mt-2 leading-relaxed">
-              AI is auditing security vulnerabilities, performance spikes, read paths, and complexity indexes...
+              {scanMode === "static" ? "Checking syntax and unused declarations without executing source code or calling AI." : "AI is auditing security vulnerabilities, performance spikes, read paths, and complexity indexes..."}
             </p>
           </div>
         ) : error ? (
@@ -291,11 +310,31 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             )}
             <button
               id="retry-diagnostics-btn"
-              onClick={handleAnalyze}
+              onClick={() => handleAnalyze(scanMode)}
               className="mt-4 px-4 py-2 bg-white text-black hover:bg-cyan-500 rounded text-xs font-bold uppercase tracking-widest transition cursor-pointer"
             >
               Retry Diagnostic Run
             </button>
+          </div>
+        ) : staticResult ? (
+          <div className="p-5 flex flex-col gap-4">
+            <h3 className="text-sm font-bold text-white uppercase tracking-wider">Static Diagnostics</h3>
+            <p className="text-xs text-slate-300">
+              {staticResult.language === "javascript" ? "JavaScript" : "TypeScript"}: {staticResult.diagnostics.length} {staticResult.truncated ? "shown (more findings exist)" : "findings"}.
+              Checks syntax and unused declarations in a single module; no source execution, import resolution, full type check, security rating or AI provider.
+            </p>
+            {staticResult.diagnostics.length === 0 ? (
+              <p className="text-xs text-emerald-400">No supported diagnostics found. This does not prove the code is bug-free.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {staticResult.diagnostics.map((d, index) => (
+                  <li key={index} className="p-3 border border-[#1E293B] rounded bg-[#0A0C10]">
+                    <span className="text-[10px] text-cyan-400 font-mono">Line {d.line}, column {d.column} · {d.kind} · TS{d.code}</span>
+                    <p className="text-xs text-slate-200 mt-1">{d.message}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         ) : result ? (
           <div className="p-5 flex flex-col gap-6">

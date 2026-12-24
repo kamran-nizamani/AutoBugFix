@@ -4,6 +4,7 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI as AIClient, Type } from "@google/genai";
 import dotenv from "dotenv";
 import { MongoClient, type Db } from "mongodb";
+import { analyzeStaticCode, MAX_STATIC_CODE_LENGTH } from "./src/lib/static-analysis";
 
 dotenv.config({ path: [".env.local", ".env"] });
 
@@ -952,6 +953,25 @@ app.post("/api/admin/feature-flags/toggle", (req, res) => {
 // -------------------------------------------------------------
 // EXISTING ENDPOINTS COMPATIBILITY
 // -------------------------------------------------------------
+
+// Deterministic, provider-free JS/TS syntax and unused-declaration checks.
+app.post("/api/analyze/static", (req, res) => {
+  const { code, language } = req.body ?? {};
+  if (typeof code !== "string" || !code.trim()) {
+    return sendError(res, 400, "Code content is required.");
+  }
+  if (code.length > MAX_STATIC_CODE_LENGTH) {
+    return sendError(res, 413, "Static scans accept up to 20,000 characters.");
+  }
+  if (language !== "javascript" && language !== "typescript") {
+    return sendError(res, 400, "Static scans support JavaScript and TypeScript only.");
+  }
+  try {
+    return res.json(analyzeStaticCode(code, language));
+  } catch {
+    return sendError(res, 422, "Unable to parse this snippet. Try a smaller, simpler file.");
+  }
+});
 
 // 1. AI Code Analyzer Route
 app.post("/api/analyze", async (req, res) => {

@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - main
+      - "feat/modern-dashboard-ui"
 
 permissions:
   contents: read
@@ -35,3 +36,6 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      - name: Static scanner HTTP regression tests
+        run: npm run test:static
