@@ -1,0 +1,22 @@
+name: Auth response regression
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [fix/sanitize-auth-user-response]
+permissions:
+  contents: read
+jobs:
+  auth-response:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: node --test tests/auth-http.test.mjs

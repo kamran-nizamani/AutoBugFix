@@ -22,7 +22,6 @@ export default function AuthCenter({ currentUser, onUserChanged }: AuthCenterPro
   const [logPass, setLogPass] = useState("");
   const [logCode, setLogCode] = useState("");
   const [requires2FA, setRequires2FA] = useState(false);
-  const [secretHint, setSecretHint] = useState("");
 
   const [toggling2FA, setToggling2FA] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -87,7 +86,6 @@ export default function AuthCenter({ currentUser, onUserChanged }: AuthCenterPro
 
       if (data.requireTwoFactor) {
         setRequires2FA(true);
-        setSecretHint(data.secretHint || "");
         setMsg("Two-Factor challenge initiated. Input token to proceed.");
         return;
       }

@@ -294,6 +294,12 @@ app.get("/api/health", (req, res) => {
 });
 
 // Authentication Routes
+// Never serialize internal user records; keep the demo's public profile fields explicit.
+function publicUser(user: (typeof users)[number]) {
+  const { id, email, name, role, avatarUrl, twoFactorEnabled } = user;
+  return { id, email, name, role, avatarUrl, twoFactorEnabled };
+}
+
 app.post("/api/auth/register", (req, res) => {
   const { email, password, name, role } = req.body;
   if (!email || !password || !name) {
@@ -330,7 +336,7 @@ app.post("/api/auth/register", (req, res) => {
   }
 
   addAudit("USER_REGISTER", `Registered new user ${name} with role ${role}`);
-  res.json({ status: "ok", user: newUser });
+  res.json({ status: "ok", user: publicUser(newUser) });
 });
 
 app.post("/api/auth/login", (req, res) => {
@@ -341,7 +347,7 @@ app.post("/api/auth/login", (req, res) => {
   }
 
   if (user.twoFactorEnabled && !code) {
-    return res.json({ requireTwoFactor: true, secretHint: user.twoFactorSecret });
+    return res.json({ requireTwoFactor: true });
   }
 
   if (user.twoFactorEnabled && code !== "123456" && code !== "654321") {
@@ -365,13 +371,13 @@ app.post("/api/auth/login", (req, res) => {
   sessions.push(newSession);
 
   addAudit("USER_LOGIN", `User ${user.name} logged in successfully`);
-  res.json({ status: "ok", user });
+  res.json({ status: "ok", user: publicUser(user) });
 });
 
 app.post("/api/auth/me", (req, res) => {
   const user = users.find(u => u.id === activeUserId);
   if (!user) return res.status(404).json({ error: "No active session." });
-  res.json({ user });
+  res.json({ user: publicUser(user) });
 });
 
 app.post("/api/auth/switch-user", (req, res) => {
@@ -380,11 +386,12 @@ app.post("/api/auth/switch-user", (req, res) => {
   if (!user) return res.status(404).json({ error: "User not found." });
   activeUserId = user.id;
   addAudit("SWITCH_USER_SIM", `Switched active login session to ${user.name}`);
-  res.json({ status: "ok", user });
+  res.json({ status: "ok", user: publicUser(user) });
 });
 
 app.get("/api/auth/users", (req, res) => {
-  res.json({ users });
+  const safeUsers = users.map(publicUser);
+  res.json({ users: safeUsers });
 });
 
 app.get("/api/auth/sessions", (req, res) => {
@@ -400,7 +407,7 @@ app.post("/api/auth/toggle-2fa", (req, res) => {
     user.twoFactorSecret = "BUGFLOW_2FA_SECRET_TOKEN_XYZ_123";
   }
   addAudit("TOGGLE_2FA", `Toggled 2FA state to ${user.twoFactorEnabled}`);
-  res.json({ status: "ok", twoFactorEnabled: user.twoFactorEnabled, secret: user.twoFactorSecret });
+  res.json({ status: "ok", twoFactorEnabled: user.twoFactorEnabled });
 });
 
 app.delete("/api/auth/sessions/:id", (req, res) => {
