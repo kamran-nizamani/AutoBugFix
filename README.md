@@ -42,7 +42,7 @@ The backend keeps its data in memory (no database) — state resets whenever the
 
 ## Installation
 
-**Prerequisites:** Node.js 18+
+**Prerequisites:** Node.js 20.19+
 
 1. Install dependencies:
    ```
@@ -69,6 +69,14 @@ The backend keeps its data in memory (no database) — state resets whenever the
 | `npm run preview` | Preview the built frontend with Vite's static preview server |
 | `npm run lint` | Type-check the whole project (`tsc --noEmit`) |
 | `npm run clean` | Remove build output |
+
+To verify the simulated auth response contract with synthetic inputs and no
+database or AI service connection:
+
+```sh
+npm run build
+node --test tests/auth-http.test.mjs
+```
 
 ## Environment Variables
 
@@ -124,7 +132,7 @@ These platforms run `server.ts` as a normal long-lived Node process, which match
 ## Known Limitations
 
 - **No real database.** All data (users, bugs, sprints, orgs, sessions) lives in in-memory arrays in `server.ts` and resets on every process restart. This is a demo/reference data layer, not production persistence.
-- **Passwords stored in plaintext** in the in-memory user list — fine for a local demo, not acceptable for a real deployment without a real auth/database layer.
+- **Authentication is demonstration-only.** Public profile responses omit internal credentials, but passwords remain plaintext in memory, 2FA is simulated, and switching users is not real per-user authorization. Do not expose this demo to real accounts or use real passwords. A real deployment requires a proper auth/session and persistence layer.
 - **Not horizontally scalable** as-is: multiple server instances (e.g. multiple serverless invocations, or a multi-instance deployment) will not share state.
 - **AI features require a valid `AI_API_KEY`**; without one, AI-dependent endpoints return HTTP 500 while the rest of the app still works.
 

@@ -9,7 +9,6 @@ export interface User {
   role: UserRole;
   avatarUrl: string;
   twoFactorEnabled: boolean;
-  twoFactorSecret?: string;
 }
 
 export interface UserSession {
