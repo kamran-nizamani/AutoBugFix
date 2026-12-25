@@ -954,7 +954,7 @@ app.post("/api/admin/feature-flags/toggle", (req, res) => {
 // EXISTING ENDPOINTS COMPATIBILITY
 // -------------------------------------------------------------
 
-// Deterministic, provider-free JS/TS syntax and unused-declaration checks.
+// Deterministic, provider-free JS/TS syntax, unused-declaration and unreachable-statement checks.
 app.post("/api/analyze/static", (req, res) => {
   const { code, language } = req.body ?? {};
   if (typeof code !== "string" || !code.trim()) {

@@ -78,3 +78,33 @@ test("limits result count and declares truncation", async () => {
   assert.equal(data.diagnostics.length, 100);
   assert.equal(data.truncated, true);
 });
+
+test("reports unreachable statements after unconditional return or throw in JS and TS", async () => {
+  for (const [language, code] of [
+    ["typescript", "export function f(): number {\n  return 1;\n  console.log('never');\n}"],
+    ["javascript", "export function f() {\n  throw new Error('not executed');\n  console.log('never');\n}"],
+  ]) {
+    const { status, data } = await scan({ language, code });
+    assert.equal(status, 200);
+    assert.ok(data.diagnostics.some(d => d.kind === "unreachable" && d.code === 7027 && d.line === 3 && d.column === 3));
+  }
+});
+
+test("does not mistake conditional control flow for unreachable code", async () => {
+  const { status, data } = await scan({
+    language: "typescript",
+    code: "export function f(flag: boolean): number {\n  if (flag) return 1;\n  return 2;\n}",
+  });
+  assert.equal(status, 200);
+  assert.deepEqual(data.diagnostics, []);
+});
+
+test("syntax errors take precedence over unreachable diagnostics", async () => {
+  const { status, data } = await scan({
+    language: "javascript",
+    code: "export function f() { return 1; console.log('never'); }\nexport const broken = ;",
+  });
+  assert.equal(status, 200);
+  assert.ok(data.diagnostics.length > 0);
+  assert.ok(data.diagnostics.every(d => d.kind === "syntax"));
+});

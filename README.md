@@ -8,7 +8,7 @@ AI Bug Detection & Management Platform — a full-stack developer tool combining
 - **AI Automated Triage** — AI-generated severity/priority classification and root-cause analysis for incoming bugs
 - **AI Crash Diagnostics** — paste console logs/stack traces and get an AI-generated root-cause explanation
 - **AI Code Scanner** — OWASP-style security auditing of pasted source files
-- **Static Scan (JS/TS)** — provider-free syntax and unused-declaration diagnostics with line/column locations; never executes source or resolves imports
+- **Static Scan (JS/TS)** — provider-free syntax, unused-declaration and unreachable-statement diagnostics with line/column locations; never executes source or resolves imports
 - **Sandbox / Debugging Lab** — side-by-side vulnerable vs. remediated code samples with AI deep-dive explanations
 - **Sprint Planner** — sprints, milestones, and burndown tracking
 - **Productivity AI** — generates PR templates, test scaffolding, and Conventional Commit messages
@@ -275,7 +275,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Choose JavaScript or TypeScript in the scanner, then click **Static Scan (JS/TS)**.
 The server analyzes a single module (up to 20,000 characters), reports up to 100
-syntax or unused-declaration findings and flags truncated output. It does not
+syntax, unused-declaration or compiler-proven unreachable-statement findings and flags truncated output. Unreachable means TypeScript compiler control-flow diagnostics (TS7027), such as code after an unconditional return or throw, not general dead-code, duplicate-code or cross-file logic detection. Compiler suppression directives may affect diagnostics. It does not
 send the source to an AI provider, execute it, resolve imports, perform a full
 project type check, or assess security/performance. On a hosted deployment the
 source is still sent to the application's server. A clean result is not proof
