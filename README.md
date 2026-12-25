@@ -274,6 +274,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ### Deterministic static scan
 
 Choose JavaScript or TypeScript in the scanner, then click **Static Scan (JS/TS)**.
+Changing source, language, or the analysis profile clears prior diagnostics and abandons
+the pending browser request. Results belong to the submitted editor snapshot; edit and
+scan again to get current diagnostics. This does not guarantee cancellation of server
+work already started, including AI provider calls.
 The server analyzes a single module (up to 20,000 characters), reports up to 100
 syntax, unused-declaration or compiler-proven unreachable-statement findings and flags truncated output. Unreachable means TypeScript compiler control-flow diagnostics (TS7027), such as code after an unconditional return or throw, not general dead-code, duplicate-code or cross-file logic detection. Compiler suppression directives may affect diagnostics. It does not
 send the source to an AI provider, execute it, resolve imports, perform a full
@@ -286,3 +290,5 @@ To test the built HTTP endpoint without any AI or database credentials:
 npm run build
 npm run test:static
 ```
+
+Run the scanner browser regressions after the production build: `npx playwright install chromium` and `npm run test:browser`. They use a local server and no AI or database credentials.

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Play, Sparkles, Shield, Zap, BookOpen, Layers, Check, Copy, Ticket } from "lucide-react";
 import { motion } from "motion/react";
 import { AIAnalysisResult, Severity } from "../types";
@@ -54,24 +54,42 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
   const [copied, setCopied] = useState(false);
   const [ticketCreated, setTicketCreated] = useState(false);
 
-  const staticSupported = language === "javascript" || language === "typescript";
-  const handleAnalyze = async (mode: "ai" | "static" = "ai") => {
-    if (mode === "static" && !staticSupported) return;
-    setScanMode(mode);
+  const activeRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+  }, []);
+
+  const clearDiagnostics = () => {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
     setResult(null);
     setStaticResult(null);
-    setIsAnalyzing(true);
+    setIsAnalyzing(false);
     setError(null);
     setRawResponse(null);
     setTicketCreated(false);
+    setCopied(false);
+  };
+
+  const staticSupported = language === "javascript" || language === "typescript";
+  const handleAnalyze = async (mode: "ai" | "static" = "ai") => {
+    if (activeRequest.current || !code.trim() || (mode === "static" && !staticSupported)) return;
+    clearDiagnostics();
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    setScanMode(mode);
+    setIsAnalyzing(true);
     try {
       const response = await fetch(mode === "static" ? "/api/analyze/static" : "/api/analyze", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(mode === "static" ? { code, language } : { code, profile, language }),
       });
 
       const responseText = await response.text();
+      if (activeRequest.current !== controller) return;
       if (!response.ok) {
         let errorMessage = "Failed to analyze code. Please check your connection or key setup.";
         try {
@@ -100,9 +118,12 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
       if (mode === "static") setStaticResult(data);
       else setResult(data);
     } catch (err: any) {
-      setError(err.message || "An unexpected error occurred.");
+      if (activeRequest.current === controller) setError(err.message || "An unexpected error occurred.");
     } finally {
-      setIsAnalyzing(false);
+      if (activeRequest.current === controller) {
+        activeRequest.current = null;
+        setIsAnalyzing(false);
+      }
     }
   };
 
@@ -158,7 +179,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             <select
               id="language-selector"
               value={language}
-              onChange={(e) => setLanguage(e.target.value)}
+              onChange={(e) => { clearDiagnostics(); setLanguage(e.target.value); }}
               className="px-2 py-1 bg-[#0A0C10] border border-[#1E293B] rounded text-xs text-slate-300 focus:outline-hidden focus:border-cyan-400 font-mono"
             >
               <option value="javascript">JavaScript</option>
@@ -175,7 +196,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
         <div className="p-3 bg-[#0A0C10] border-b border-[#1E293B] grid grid-cols-4 gap-2">
           <button
             id="profile-general"
-            onClick={() => setProfile("general")}
+            onClick={() => { if (profile !== "general") { clearDiagnostics(); setProfile("general"); } }}
             className={`flex flex-col items-center justify-center py-2 px-1 border rounded text-center transition uppercase tracking-wider ${
               profile === "general"
                 ? "bg-[#1E293B] border-cyan-500 text-cyan-400"
@@ -187,7 +208,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
           </button>
           <button
             id="profile-security"
-            onClick={() => setProfile("security")}
+            onClick={() => { if (profile !== "security") { clearDiagnostics(); setProfile("security"); } }}
             className={`flex flex-col items-center justify-center py-2 px-1 border rounded text-center transition uppercase tracking-wider ${
               profile === "security"
                 ? "bg-[#1E293B] border-cyan-500 text-cyan-400"
@@ -199,7 +220,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
           </button>
           <button
             id="profile-performance"
-            onClick={() => setProfile("performance")}
+            onClick={() => { if (profile !== "performance") { clearDiagnostics(); setProfile("performance"); } }}
             className={`flex flex-col items-center justify-center py-2 px-1 border rounded text-center transition uppercase tracking-wider ${
               profile === "performance"
                 ? "bg-[#1E293B] border-cyan-500 text-cyan-400"
@@ -211,7 +232,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
           </button>
           <button
             id="profile-readability"
-            onClick={() => setProfile("readability")}
+            onClick={() => { if (profile !== "readability") { clearDiagnostics(); setProfile("readability"); } }}
             className={`flex flex-col items-center justify-center py-2 px-1 border rounded text-center transition uppercase tracking-wider ${
               profile === "readability"
                 ? "bg-[#1E293B] border-cyan-500 text-cyan-400"
@@ -228,7 +249,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
           <textarea
             id="code-input"
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(e) => { clearDiagnostics(); setCode(e.target.value); }}
             className="w-full h-full bg-[#0A0C10] text-slate-100 p-4 font-mono text-xs focus:outline-hidden resize-none leading-relaxed"
             placeholder="// Paste or write your source code here..."
           />
@@ -237,7 +258,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
         <div className="p-3 bg-[#0F172A] border-t border-[#1E293B] flex flex-wrap gap-2 items-center justify-between">
           <button
             id="clear-code-btn"
-            onClick={() => setCode("")}
+            onClick={() => { clearDiagnostics(); setCode(""); }}
             className="px-3 py-1.5 text-slate-400 hover:text-white text-xs font-bold uppercase tracking-wider transition"
           >
             Clear Editor

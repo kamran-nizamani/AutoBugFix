@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { createRequire } from "node:module";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+let server, browser, base;
+before(async () => {
+  process.env.VERCEL = "1";
+  process.env.MONGODB_URI = "";
+  process.env.AI_API_KEY = "";
+  process.env.GEMINI_API_KEY = "";
+  const require = createRequire(import.meta.url);
+  const app = require("../dist/server.cjs").default;
+  app.use(require("express").static(fileURLToPath(new URL("../dist", import.meta.url))));
+  server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  base = `http://127.0.0.1:${server.address().port}`;
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+});
+after(async () => {
+  await browser?.close();
+  if (server) await new Promise(resolve => server.close(resolve));
+});
+
+async function openScanner(page) {
+  await page.route("**/*", route => {
+    const url = route.request().url();
+    return url.startsWith(base + "/") && !url.endsWith("/api/analyze")
+      ? route.continue() : route.abort();
+  });
+  await page.goto(base);
+  await page.getByRole("button", { name: "Run AI scan" }).click();
+}
+const staticButton = page => page.locator("#trigger-static-analysis-btn");
+const codeInput = page => page.locator("#code-input");
+const diagnostics = page => page.getByText("Static Diagnostics", { exact: true });
+const empty = page => page.getByText("No supported diagnostics found.", { exact: false });
+
+test("completed diagnostics follow the exact editor contents and language", { timeout: 30000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  try {
+    await openScanner(page);
+    await codeInput(page).fill("export const bad = ;");
+    await staticButton(page).click();
+    await diagnostics(page).waitFor();
+    assert.equal(await page.getByText(/Line 1, column/).count(), 1);
+    await codeInput(page).fill("export const good = 1;");
+    await diagnostics(page).waitFor({ state: "hidden" });
+    await staticButton(page).click();
+    await empty(page).waitFor();
+    await page.locator("#language-selector").selectOption("typescript");
+    await diagnostics(page).waitFor({ state: "hidden" });
+    await staticButton(page).click();
+    await page.getByText("TypeScript: 0 findings.", { exact: false }).waitFor();
+    await page.locator("#clear-code-btn").click();
+    await diagnostics(page).waitFor({ state: "hidden" });
+    assert.equal(await staticButton(page).isDisabled(), true);
+  } finally {
+    await page.close();
+  }
+});
+
+test("late responses and errors cannot replace a newer scan or its loading state", { timeout: 30000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  try {
+    // Simulate a transport that completes despite cancellation, to exercise
+    // the request-identity guard independently of AbortController.
+    await page.addInitScript(() => {
+      const original = window.fetch;
+      window.completedStaticRequests = [];
+      window.fetch = async (url, options) => {
+        if (url !== "/api/analyze/static") return original(url, options);
+        const { signal, ...rest } = options;
+        const response = await original(url, rest);
+        const text = response.text.bind(response);
+        response.text = async () => {
+          const value = await text();
+          window.completedStaticRequests.push(JSON.parse(rest.body).code);
+          return value;
+        };
+        return response;
+      };
+    });
+    await openScanner(page);
+    for (const status of [200, 500]) {
+      const oldCode = `export const old${status} = ;`;
+      const newCode = `export const good${status} = 1;`;
+      let releaseOld, oldSeen, releaseNew, newSeen;
+      const oldGate = new Promise(resolve => { releaseOld = resolve; });
+      const newGate = new Promise(resolve => { releaseNew = resolve; });
+      const sawOld = new Promise(resolve => { oldSeen = resolve; });
+      const sawNew = new Promise(resolve => { newSeen = resolve; });
+      const handler = async route => {
+        const body = route.request().postDataJSON();
+        if (body.code === oldCode) {
+          oldSeen();
+          await oldGate;
+          await route.fulfill({ status, json: status === 200
+            ? { language: "javascript", diagnostics: [{ code: 1109, kind: "syntax", line: 1, column: 1, message: "STALE FINDING" }], truncated: false }
+            : { error: "STALE ERROR" } });
+        } else {
+          newSeen();
+          await newGate;
+          await route.continue();
+        }
+      };
+      await page.route("**/api/analyze/static", handler);
+      try {
+        await codeInput(page).fill(oldCode);
+        await staticButton(page).click();
+        await sawOld;
+        await codeInput(page).fill(newCode);
+        await staticButton(page).click();
+        await sawNew;
+        releaseOld();
+        await page.waitForFunction(code => window.completedStaticRequests.includes(code), oldCode);
+        assert.equal(await staticButton(page).isDisabled(), true);
+        assert.equal(await page.getByText("STALE FINDING").count(), 0);
+        assert.equal(await page.getByText("STALE ERROR").count(), 0);
+        releaseNew();
+        await empty(page).waitFor();
+        assert.equal(await page.getByText("STALE FINDING").count(), 0);
+        assert.equal(await page.getByText("STALE ERROR").count(), 0);
+      } finally {
+        releaseOld();
+        releaseNew();
+        await page.unroute("**/api/analyze/static", handler);
+      }
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test("changing the profile clears an AI result and its ticket action", { timeout: 30000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  try {
+    await openScanner(page);
+    // Explicitly synthetic result; no AI provider or ticket write.
+    await page.route("**/api/analyze", route => route.fulfill({ json: {
+      hasBugs: true, severity: "high", bugType: "Fixture", summary: "Synthetic scan result",
+      vulnerabilities: [{ line: 1, issue: "Fixture issue", suggestion: "Fixture suggestion" }],
+      explanation: "Synthetic explanation", suggestedFix: "export const safe = 1;",
+      metrics: { securityScore: 50, performanceRating: 50, readabilityScore: 50, complexityScore: 50 },
+    }}));
+    await page.locator("#trigger-analysis-btn").click();
+    const ticket = page.locator("#create-tracker-ticket-btn");
+    await ticket.waitFor();
+    await page.locator("#profile-security").click();
+    await ticket.waitFor({ state: "hidden" });
+    assert.equal(await page.getByText("Synthetic scan result").count(), 0);
+  } finally {
+    await page.close();
+  }
+});

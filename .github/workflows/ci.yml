@@ -39,3 +39,9 @@ jobs:
 
       - name: Static scanner HTTP regression tests
         run: npm run test:static
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Scanner browser regression tests
+        run: npm run test:browser
