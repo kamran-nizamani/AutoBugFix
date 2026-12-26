@@ -8,6 +8,7 @@ AI Bug Detection & Management Platform — a full-stack developer tool combining
 - **AI Automated Triage** — AI-generated severity/priority classification and root-cause analysis for incoming bugs
 - **AI Crash Diagnostics** — paste console logs/stack traces and get an AI-generated root-cause explanation
 - **AI Code Scanner** — OWASP-style security auditing of pasted source files
+- **Static Scan (JS/TS)** — provider-free syntax, unused-declaration, duplicate-object-property and unreachable-statement diagnostics with line/column locations; never executes source or resolves imports
 - **Sandbox / Debugging Lab** — side-by-side vulnerable vs. remediated code samples with AI deep-dive explanations
 - **Sprint Planner** — sprints, milestones, and burndown tracking
 - **Productivity AI** — generates PR templates, test scaffolding, and Conventional Commit messages
@@ -268,3 +269,26 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 [MIT](LICENSE)
+
+
+### Deterministic static scan
+
+Choose JavaScript or TypeScript in the scanner, then click **Static Scan (JS/TS)**.
+Changing source, language, or the analysis profile clears prior diagnostics and abandons
+the pending browser request. Results belong to the submitted editor snapshot; edit and
+scan again to get current diagnostics. This does not guarantee cancellation of server
+work already started, including AI provider calls.
+The server analyzes a single module (up to 20,000 characters), reports up to 100
+syntax, unused-declaration, duplicate-object-property or compiler-proven unreachable-statement findings and flags truncated output. Duplicate properties are compiler-reported repeats of literal object keys (TS1117), not arbitrary duplicate code or runtime key collisions. Unreachable means TypeScript compiler control-flow diagnostics (TS7027), such as code after an unconditional return or throw, not general dead-code or cross-file logic detection. Compiler suppression directives may affect diagnostics. It does not
+send the source to an AI provider, execute it, resolve imports, perform a full
+project type check, or assess security/performance. On a hosted deployment the
+source is still sent to the application's server. A clean result is not proof
+of correctness. Existing AI scanning remains available separately.
+
+To test the built HTTP endpoint without any AI or database credentials:
+```sh
+npm run build
+npm run test:static
+```
+
+Run the scanner browser regressions after the production build: `npx playwright install chromium` and `npm run test:browser`. They use a local server and no AI or database credentials.

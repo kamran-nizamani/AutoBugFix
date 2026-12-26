@@ -9,7 +9,9 @@
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:static": "node --test tests/static-analysis.test.mjs",
+    "test:browser": "node --test tests/scanner-browser.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -22,15 +24,16 @@
     "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
-    "recharts": "^3.9.2"
+    "recharts": "^3.9.2",
+    "typescript": "~5.8.2"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "esbuild": "^0.25.0",
+    "playwright": "1.66.1",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
-    "typescript": "~5.8.2",
     "vite": "^6.2.3"
   }
 }
