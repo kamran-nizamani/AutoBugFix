@@ -155,3 +155,20 @@ test("changing the profile clears an AI result and its ticket action", { timeout
     await page.close();
   }
 });
+
+test("duplicate object keys reach the editor diagnostics with source positions", { timeout: 30000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  try {
+    await openScanner(page);
+    await codeInput(page).fill("export const config = { timeout: 100,\n  timeout: 1 };");
+    await staticButton(page).click();
+    await diagnostics(page).waitFor();
+    const finding = page.getByText("Line 2, column 3 · duplicate-property · TS1117", { exact: true });
+    await finding.waitFor({ timeout: 5000 });
+    await codeInput(page).fill("export const config = { timeout: 100 };");
+    await staticButton(page).click();
+    await empty(page).waitFor();
+  } finally {
+    await page.close();
+  }
+});

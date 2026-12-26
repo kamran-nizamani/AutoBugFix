@@ -108,3 +108,37 @@ test("syntax errors take precedence over unreachable diagnostics", async () => {
   assert.ok(data.diagnostics.length > 0);
   assert.ok(data.diagnostics.every(d => d.kind === "syntax"));
 });
+
+test("reports repeated literal object keys at the later property in both JS and TS", async () => {
+  for (const language of ["javascript", "typescript"]) {
+    const { status, data } = await scan({
+      language, code: 'export const config = { timeout: 100,\n  timeout: 1, a: 1,\n  "a": 2 };',
+    });
+    assert.equal(status, 200);
+    assert.deepEqual(data.diagnostics.map(({ kind, code, line, column }) => ({ kind, code, line, column })), [
+      { kind: "duplicate-property", code: 1117, line: 2, column: 3 },
+      { kind: "duplicate-property", code: 1117, line: 3, column: 3 },
+    ]);
+  }
+});
+
+test("separate objects, accessor pairs and dynamic overrides are not duplicate literal properties", async () => {
+  for (const language of ["javascript", "typescript"]) {
+    const { status, data } = await scan({
+      language,
+      code: "export const a = { x: 1 };\nexport const b = { x: 2 };\nexport const accessors = { get x() { return 1; }, set x(value) { console.log(value); } };\nexport const c = { ...a, x: 3 };\nexport function dynamic(key) { return { x: 1, [key]: 2 }; }",
+    });
+    assert.equal(status, 200);
+    assert.deepEqual(data.diagnostics, []);
+  }
+});
+
+test("syntax errors take precedence over duplicate-property diagnostics", async () => {
+  const { status, data } = await scan({
+    language: "javascript",
+    code: "export const config = { x: 1, x: 2 };\nexport const broken = ;",
+  });
+  assert.equal(status, 200);
+  assert.ok(data.diagnostics.length > 0);
+  assert.ok(data.diagnostics.every(d => d.kind === "syntax"));
+});

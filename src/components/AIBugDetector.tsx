@@ -268,7 +268,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             id="trigger-static-analysis-btn"
             onClick={() => handleAnalyze("static")}
             disabled={isAnalyzing || !code.trim() || !staticSupported}
-            title="JavaScript/TypeScript syntax, unused declarations and unreachable statements; no AI provider"
+            title="JavaScript/TypeScript syntax, unused declarations, duplicate object properties and unreachable statements; no AI provider"
             className="px-3 py-2 border border-cyan-700 text-cyan-300 hover:bg-cyan-950 disabled:opacity-40 font-bold rounded text-xs"
           >
             Static Scan (JS/TS)
@@ -305,7 +305,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             </div>
             <h3 className="text-sm font-bold text-white uppercase tracking-wider">Synthesizing Code Diagnostics</h3>
             <p className="text-slate-400 text-xs max-w-sm mt-2 leading-relaxed">
-              {scanMode === "static" ? "Checking syntax, unused declarations and unreachable statements without executing source code or calling AI." : "AI is auditing security vulnerabilities, performance spikes, read paths, and complexity indexes..."}
+              {scanMode === "static" ? "Checking syntax, unused declarations, duplicate object properties and unreachable statements without executing source code or calling AI." : "AI is auditing security vulnerabilities, performance spikes, read paths, and complexity indexes..."}
             </p>
           </div>
         ) : error ? (
@@ -342,7 +342,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             <h3 className="text-sm font-bold text-white uppercase tracking-wider">Static Diagnostics</h3>
             <p className="text-xs text-slate-300">
               {staticResult.language === "javascript" ? "JavaScript" : "TypeScript"}: {staticResult.diagnostics.length} {staticResult.truncated ? "shown (more findings exist)" : "findings"}.
-              Checks syntax, unused declarations and compiler-proven unreachable statements in a single module; no source execution, import resolution, full type check, security rating or AI provider.
+              Checks syntax, unused declarations, duplicate object properties and compiler-proven unreachable statements in a single module; no source execution, import resolution, full type check, security rating or AI provider.
             </p>
             {staticResult.diagnostics.length === 0 ? (
               <p className="text-xs text-emerald-400">No supported diagnostics found. This does not prove the code is bug-free.</p>

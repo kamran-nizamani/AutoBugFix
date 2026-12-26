@@ -5,7 +5,7 @@ export type StaticLanguage = "javascript" | "typescript";
 
 export interface StaticDiagnostic {
   code: number;
-  kind: "syntax" | "unused" | "unreachable";
+  kind: "syntax" | "unused" | "unreachable" | "duplicate-property";
   line: number;
   column: number;
   message: string;
@@ -18,6 +18,7 @@ export interface StaticAnalysisResult {
 
 const UNUSED_CODES = new Set([6133, 6192, 6196, 6198, 6199]);
 const UNREACHABLE_CODE = 7027;
+const DUPLICATE_PROPERTY_CODE = 1117;
 
 // Analyze exactly one virtual module, without reading imports or executing code.
 export function analyzeStaticCode(code: string, language: StaticLanguage): StaticAnalysisResult {
@@ -55,8 +56,12 @@ export function analyzeStaticCode(code: string, language: StaticLanguage): Stati
   const diagnostics = syntax.length
     ? syntax.map(d => ({ d, kind: "syntax" as const }))
     : program.getSemanticDiagnostics(file)
-      .filter(d => UNUSED_CODES.has(d.code) || d.code === UNREACHABLE_CODE)
-      .map(d => ({ d, kind: d.code === UNREACHABLE_CODE ? "unreachable" as const : "unused" as const }));
+      .filter(d => UNUSED_CODES.has(d.code) || d.code === UNREACHABLE_CODE || d.code === DUPLICATE_PROPERTY_CODE)
+      .map(d => ({
+        d, kind: d.code === UNREACHABLE_CODE ? "unreachable" as const
+          : d.code === DUPLICATE_PROPERTY_CODE ? "duplicate-property" as const
+          : "unused" as const,
+      }));
   const findings = diagnostics.map(({ d, kind }) => {
     const position = file.getLineAndCharacterOfPosition(d.start ?? 0);
     return {
