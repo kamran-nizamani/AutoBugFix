@@ -142,3 +142,45 @@ test("syntax errors take precedence over duplicate-property diagnostics", async 
   assert.ok(data.diagnostics.length > 0);
   assert.ok(data.diagnostics.every(d => d.kind === "syntax"));
 });
+
+test("reports compiler grammar errors for invalid control-flow placement", async () => {
+  const cases = [
+    ["return 1;", 1108, 1],
+    ["break;", 1105, 1],
+    ["continue;", 1104, 1],
+    ["export function f() {\n  await 1;\n}", 1308, 2],
+    ["export function f() {\n  yield 1;\n}", 1163, 2],
+    ["export function f() { break missing; }", 1107, 1],
+    ["label: { continue label; }", 1115, 1],
+  ];
+  for (const language of ["javascript", "typescript"]) {
+    for (const [code, expected, line] of cases) {
+      const { status, data } = await scan({ language, code });
+      assert.equal(status, 200);
+      assert.ok(data.diagnostics.some(d => d.kind === "syntax" && d.code === expected && d.line === line && d.column > 0),
+        `${language}: ${code} => ${JSON.stringify(data)}`);
+      assert.ok(data.diagnostics.every(d => d.kind === "syntax"));
+    }
+  }
+});
+
+test("accepts valid control flow including top-level module await and generator yield", async () => {
+  for (const language of ["javascript", "typescript"]) {
+    const { status, data } = await scan({
+      language,
+      code: "export async function f() { await 1; return 2; }\nexport function* g() { yield 1; }\nouter: for (;;) { if (Math.random()) continue outer; break outer; }\nswitch (1) { case 1: break; }\nawait 1;",
+    });
+    assert.equal(status, 200);
+    assert.deepEqual(data.diagnostics, []);
+  }
+});
+
+test("control-flow grammar errors take precedence over unused findings", async () => {
+  const { status, data } = await scan({
+    language: "typescript",
+    code: "const unused = 1;\nreturn 2;",
+  });
+  assert.equal(status, 200);
+  assert.ok(data.diagnostics.some(d => d.kind === "syntax" && d.code === 1108));
+  assert.ok(data.diagnostics.every(d => d.kind === "syntax"));
+});
