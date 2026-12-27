@@ -16,6 +16,9 @@ export interface StaticAnalysisResult {
   truncated: boolean;
 }
 
+// The compiler reports these invalid control-flow placements during semantic
+// checking, not parsing. They are grammar errors in the virtual ES module.
+const CONTROL_FLOW_SYNTAX_CODES = new Set([1104, 1105, 1107, 1108, 1115, 1163, 1308]);
 const UNUSED_CODES = new Set([6133, 6192, 6196, 6198, 6199]);
 const UNREACHABLE_CODE = 7027;
 const DUPLICATE_PROPERTY_CODE = 1117;
@@ -51,11 +54,15 @@ export function analyzeStaticCode(code: string, language: StaticLanguage): Stati
   };
   const program = ts.createProgram([name], options, host);
   const file = program.getSourceFile(name)!;
-  const syntax = program.getSyntacticDiagnostics(file);
-  // A malformed AST can yield misleading semantic diagnostics.
+  const parserDiagnostics = program.getSyntacticDiagnostics(file);
+  // A malformed AST can yield misleading semantic diagnostics. If parsing
+  // succeeded, reuse the semantic diagnostics for targeted grammar checks.
+  const semanticDiagnostics = parserDiagnostics.length ? [] : program.getSemanticDiagnostics(file);
+  const syntax = parserDiagnostics.length ? parserDiagnostics
+    : semanticDiagnostics.filter(d => CONTROL_FLOW_SYNTAX_CODES.has(d.code));
   const diagnostics = syntax.length
     ? syntax.map(d => ({ d, kind: "syntax" as const }))
-    : program.getSemanticDiagnostics(file)
+    : semanticDiagnostics
       .filter(d => UNUSED_CODES.has(d.code) || d.code === UNREACHABLE_CODE || d.code === DUPLICATE_PROPERTY_CODE)
       .map(d => ({
         d, kind: d.code === UNREACHABLE_CODE ? "unreachable" as const
