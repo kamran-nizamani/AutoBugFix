@@ -172,3 +172,19 @@ test("duplicate object keys reach the editor diagnostics with source positions",
     await page.close();
   }
 });
+
+test("misplaced return reaches static diagnostics and clears after correction", { timeout: 30000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  try {
+    await openScanner(page);
+    await codeInput(page).fill("return 1;");
+    await staticButton(page).click();
+    await diagnostics(page).waitFor();
+    await page.getByText(/Line 1, column \d+ · syntax · TS1108/).waitFor();
+    await codeInput(page).fill("export function f() { return 1; }");
+    await staticButton(page).click();
+    await empty(page).waitFor();
+  } finally {
+    await page.close();
+  }
+});
