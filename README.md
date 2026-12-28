@@ -285,6 +285,10 @@ project type check, or assess security/performance. On a hosted deployment the
 source is still sent to the application's server. A clean result is not proof
 of correctness. Existing AI scanning remains available separately.
 
+The browser rejects malformed successful static responses, wrong-language results
+and inconsistent truncation instead of displaying a misleading clean result or
+crashing. A rejected response can be retried with the same code and language.
+
 To test the built HTTP endpoint without any AI or database credentials:
 ```sh
 npm run build
