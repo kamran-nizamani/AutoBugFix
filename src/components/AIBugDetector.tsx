@@ -41,6 +41,25 @@ const DEFAULT_SAMPLE_CODE = `function processTransactions(transactions) {
   return processed;
 }`;
 
+// A 2xx JSON response is not a successful scan unless it satisfies the
+// scanner contract for the requested language. Keep the compiler server-side.
+function isStaticResult(value: unknown, language: string): value is StaticAnalysisResult {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  if (data.language !== language || (language !== "javascript" && language !== "typescript") ||
+      typeof data.truncated !== "boolean" || !Array.isArray(data.diagnostics) ||
+      data.diagnostics.length > 100 || (data.truncated && data.diagnostics.length !== 100)) return false;
+  const positiveInteger = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+  return data.diagnostics.every((item: unknown) => {
+    if (!item || typeof item !== "object") return false;
+    const finding = item as Record<string, unknown>;
+    return positiveInteger(finding.line) && positiveInteger(finding.column) && positiveInteger(finding.code) &&
+      typeof finding.message === "string" && finding.message.trim().length > 0 &&
+      (finding.kind === "syntax" || finding.kind === "unused" ||
+        finding.kind === "duplicate-property" || finding.kind === "unreachable");
+  });
+}
+
 export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
   const [code, setCode] = useState(DEFAULT_SAMPLE_CODE);
   const [language, setLanguage] = useState("javascript");
@@ -115,8 +134,10 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
         throw new Error("Invalid diagnostics response received.");
       }
 
-      if (mode === "static") setStaticResult(data);
-      else setResult(data);
+      if (mode === "static") {
+        if (!isStaticResult(data, language)) throw new Error("Invalid static diagnostics response received.");
+        setStaticResult(data);
+      } else setResult(data);
     } catch (err: any) {
       if (activeRequest.current === controller) setError(err.message || "An unexpected error occurred.");
     } finally {
