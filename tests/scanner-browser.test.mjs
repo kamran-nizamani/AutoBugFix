@@ -188,3 +188,50 @@ test("misplaced return reaches static diagnostics and clears after correction", 
     await page.close();
   }
 });
+
+test("rejects malformed or mismatched successful static responses and permits retry", { timeout: 30000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const validFinding = { kind: "syntax", code: 1109, line: 1, column: 1, message: "Fixture" };
+  const validEnvelope = { language: "javascript", diagnostics: [], truncated: false };
+  const cases = [
+    { ...validEnvelope, language: "typescript" },
+    null,
+    { ...validEnvelope, diagnostics: null },
+    { ...validEnvelope, diagnostics: [{ ...validFinding, message: { text: "bad" } }] },
+    { ...validEnvelope, diagnostics: [{ ...validFinding, line: 0 }] },
+    { ...validEnvelope, diagnostics: [{ ...validFinding, kind: "unknown" }] },
+    { ...validEnvelope, truncated: "false" },
+    { ...validEnvelope, truncated: true },
+    { ...validEnvelope, diagnostics: Array(101).fill(validFinding) },
+  ];
+  try {
+    await openScanner(page);
+    await codeInput(page).fill("export const good = 1;");
+    const error = page.getByText("Invalid static diagnostics response received.", { exact: true });
+    const errors = [];
+    page.on("pageerror", err => errors.push(err.message));
+    for (const payload of cases) {
+      const handler = route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(payload) });
+      await page.route("**/api/analyze/static", handler);
+      try {
+        await staticButton(page).click();
+        await error.waitFor({ timeout: 3000 });
+        assert.equal(await diagnostics(page).count(), 0);
+        assert.equal(await empty(page).count(), 0);
+        assert.equal(await staticButton(page).isDisabled(), false);
+      } finally {
+        await page.unroute("**/api/analyze/static", handler);
+      }
+      await page.locator("#retry-diagnostics-btn").click();
+      await empty(page).waitFor({ timeout: 3000 });
+      assert.equal(await error.count(), 0);
+    }
+    await codeInput(page).fill(Array.from({ length: 110 }, (_, i) => `const value${i} = 1;`).join("\n"));
+    await staticButton(page).click();
+    await page.getByText("JavaScript: 100 shown (more findings exist).", { exact: false }).waitFor();
+    assert.equal(await page.getByText(/Line \d+, column \d+ · unused/).count(), 100);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
