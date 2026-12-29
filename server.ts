@@ -4,6 +4,7 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI as AIClient, Type } from "@google/genai";
 import dotenv from "dotenv";
 import { MongoClient, type Db } from "mongodb";
+import { isAIAnalysisResult } from "./src/lib/ai-analysis-result";
 import { analyzeStaticCode, MAX_STATIC_CODE_LENGTH } from "./src/lib/static-analysis";
 
 dotenv.config({ path: [".env.local", ".env"] });
@@ -1001,13 +1002,13 @@ ${profileInstruction}
 
 Provide ONLY valid JSON output with the following fields:
 - hasBugs: boolean
-- severity: string
+- severity: one of low, medium, high, critical
 - bugType: string
 - summary: string
 - explanation: string
 - suggestedFix: string
-- vulnerabilities: [{ line: number, issue: string, suggestion: string }]
-- metrics: { securityScore: number, performanceRating: number, readabilityScore: number, complexityScore: number }
+- vulnerabilities: [{ line: positive integer, issue: string, suggestion: string }] (empty if hasBugs is false)
+- metrics: { securityScore: number, performanceRating: number, readabilityScore: number, complexityScore: number } (each from 0 to 100)
 
 Do not include any additional wrapper text or commentary.`;
 
@@ -1021,6 +1022,10 @@ Do not include any additional wrapper text or commentary.`;
       parsed = JSON.parse(text);
     } catch (parseError) {
       return sendAIError(res, parseError, text);
+    }
+
+    if (!isAIAnalysisResult(parsed)) {
+      return sendAIError(res, "Invalid AI diagnostics response received.");
     }
 
     return res.json(parsed);
