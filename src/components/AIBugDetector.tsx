@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Play, Sparkles, Shield, Zap, BookOpen, Layers, Check, Copy, Ticket } from "lucide-react";
 import { motion } from "motion/react";
 import { AIAnalysisResult, Severity } from "../types";
+import { isAIAnalysisResult } from "../lib/ai-analysis-result";
 import type { StaticAnalysisResult } from "../lib/static-analysis";
 
 interface AIBugDetectorProps {
@@ -137,7 +138,10 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
       if (mode === "static") {
         if (!isStaticResult(data, language)) throw new Error("Invalid static diagnostics response received.");
         setStaticResult(data);
-      } else setResult(data);
+      } else {
+        if (!isAIAnalysisResult(data)) throw new Error("Invalid AI diagnostics response received.");
+        setResult(data);
+      }
     } catch (err: any) {
       if (activeRequest.current === controller) setError(err.message || "An unexpected error occurred.");
     } finally {
@@ -393,7 +397,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
                   </span>
                 </div>
                 <h3 className="text-sm font-bold text-white uppercase tracking-wider mt-3">
-                  Scan Summary: {result.hasBugs ? "Action Advised" : "Clean Compilation"}
+                  Scan Summary: {result.hasBugs ? "Action Advised" : "No Bugs Reported"}
                 </h3>
                 <p className="text-xs text-slate-300 mt-1">{result.summary}</p>
               </div>
@@ -484,7 +488,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             {/* Side-by-Side Diff comparator */}
             <div>
               <div className="flex items-center justify-between mb-3">
-                <h4 className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Secure Refactored Result</h4>
+                <h4 className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">AI Suggested Refactor</h4>
                 <button
                   id="copy-fix-btn"
                   onClick={() => handleCopyCode(result.suggestedFix)}
