@@ -287,9 +287,15 @@ of correctness. Existing AI scanning remains available separately.
 
 The browser rejects malformed successful static responses, wrong-language results
 and inconsistent truncation instead of displaying a misleading clean result or
-crashing. A rejected response can be retried with the same code and language.
+crashing. A rejected response can be retried with the same code and language. The AI scan
+also validates provider JSON at the API boundary and validates successful
+responses again in the browser. Missing fields, mismatched types, unknown
+severity, nonpositive finding lines, inconsistent no-bug findings, and metrics
+outside 0–100 produce a retryable error rather than a ticket or clean report.
+AI scores and suggested refactors remain unverified model advice; no source is
+compiled or tested by the AI scan.
 
-To test the built HTTP endpoint without any AI or database credentials:
+To test both built scanner HTTP endpoints without any AI or database credentials (the AI provider SDK is stubbed in the test process):
 ```sh
 npm run build
 npm run test:static
