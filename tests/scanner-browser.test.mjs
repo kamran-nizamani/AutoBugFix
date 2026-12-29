@@ -235,3 +235,46 @@ test("rejects malformed or mismatched successful static responses and permits re
     await page.close();
   }
 });
+
+
+test("malformed AI responses cannot crash the scanner or produce misleading ticket actions", { timeout: 30000 }, async () => {
+  const valid = {
+    hasBugs: true, severity: "high", bugType: "Fixture", summary: "Synthetic valid result",
+    vulnerabilities: [{ line: 1, issue: "Fixture issue", suggestion: "Fixture suggestion" }],
+    explanation: "Synthetic explanation", suggestedFix: "export const safe = 1;",
+    metrics: { securityScore: 0, performanceRating: 100, readabilityScore: 52.5, complexityScore: 70 },
+  };
+  const cases = [null, { ...valid, metrics: null }, { ...valid, hasBugs: "false" }, { ...valid, hasBugs: false },
+    { ...valid, severity: "urgent" }, { ...valid, vulnerabilities: null },
+    { ...valid, vulnerabilities: [{ ...valid.vulnerabilities[0], line: -1 }] },
+    { ...valid, metrics: { ...valid.metrics, securityScore: 101 } },
+    { ...valid, suggestedFix: { code: "not a string" } }];
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    await openScanner(page);
+    let payload = null;
+    await page.route("**/api/analyze", route => route.fulfill({
+      status: 200, contentType: "application/json", body: JSON.stringify(payload),
+    }));
+    const error = page.getByText("Invalid AI diagnostics response received.", { exact: true });
+    const ticket = page.locator("#create-tracker-ticket-btn");
+    for (const malformed of cases) {
+      payload = malformed;
+      await page.locator("#trigger-analysis-btn").click();
+      await error.waitFor({ timeout: 3000 });
+      assert.equal(await ticket.count(), 0);
+      assert.equal(await page.getByText(/Scan Summary:/).count(), 0);
+      payload = valid;
+      await page.locator("#retry-diagnostics-btn").click();
+      await ticket.waitFor({ timeout: 3000 });
+      assert.equal(await error.count(), 0);
+    }
+    payload = { ...valid, hasBugs: false, severity: "low", bugType: "", vulnerabilities: [], suggestedFix: "" };
+    await page.locator("#trigger-analysis-btn").click();
+    await page.getByText("Scan Summary: No Bugs Reported", { exact: true }).waitFor();
+    assert.equal(await ticket.count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
