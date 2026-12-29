@@ -5,13 +5,25 @@ import { once } from "node:events";
 
 let server;
 let url;
+let mockAIText;
+let mockAICalls = 0;
 before(async () => {
   process.env.VERCEL = "1";
   process.env.MONGODB_URI = "";
   process.env.AI_API_KEY = "";
   process.env.GEMINI_API_KEY = "";
   const require = createRequire(import.meta.url);
-  const app = require("../dist/server.cjs").default;
+  // Replace only the provider export in this test process. The bundled
+  // Express app and its JSON parsing are real; no provider SDK call can occur.
+  const sdkPath = require.resolve("@google/genai");
+  const sdk = require(sdkPath);
+  const original = require.cache[sdkPath].exports;
+  require.cache[sdkPath].exports = { ...sdk, GoogleGenAI: class {
+    models = { generateContent: async () => { mockAICalls++; return { text: mockAIText }; } };
+  } };
+  let app;
+  try { app = require("../dist/server.cjs").default; }
+  finally { require.cache[sdkPath].exports = original; }
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   url = `http://127.0.0.1:${server.address().port}/api/analyze/static`;
@@ -183,4 +195,41 @@ test("control-flow grammar errors take precedence over unused findings", async (
   assert.equal(status, 200);
   assert.ok(data.diagnostics.some(d => d.kind === "syntax" && d.code === 1108));
   assert.ok(data.diagnostics.every(d => d.kind === "syntax"));
+});
+
+
+test("AI analyzer rejects malformed provider JSON instead of returning a successful audit", async () => {
+  assert.equal(mockAICalls, 0, "static scans must not call the mock provider");
+  const valid = {
+    hasBugs: true, severity: "high", bugType: "Fixture", summary: "Synthetic finding",
+    explanation: "Synthetic explanation", suggestedFix: "export const ok = 1;",
+    vulnerabilities: [{ line: 1, issue: "Fixture issue", suggestion: "Fixture suggestion" }],
+    metrics: { securityScore: 0, performanceRating: 100, readabilityScore: 52.5, complexityScore: 70 },
+  };
+  const cases = [
+    null, {}, { ...valid, hasBugs: "false" }, { ...valid, hasBugs: false }, { ...valid, severity: "urgent" },
+    { ...valid, summary: { text: "bad" } }, { ...valid, suggestedFix: null },
+    { ...valid, vulnerabilities: null }, { ...valid, vulnerabilities: [{ ...valid.vulnerabilities[0], line: 0 }] },
+    { ...valid, vulnerabilities: [{ ...valid.vulnerabilities[0], suggestion: 42 }] },
+    { ...valid, metrics: null }, { ...valid, metrics: { ...valid.metrics, securityScore: 101 } },
+    { ...valid, metrics: { ...valid.metrics, complexityScore: "75" } },
+  ];
+  process.env.AI_API_KEY = "offline-fixture-not-a-real-key";
+  async function request(payload) {
+    mockAIText = JSON.stringify(payload);
+    const response = await fetch(url.replace(/\/static$/, ""), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language: "javascript", code: "export const ok = 1;" }),
+    });
+    return { status: response.status, data: await response.json() };
+  }
+  for (const payload of cases) {
+    const { status, data } = await request(payload);
+    assert.equal(status, 502, JSON.stringify(payload));
+    assert.match(data.detail, /Invalid AI diagnostics response/);
+  }
+  for (const payload of [valid, { ...valid, hasBugs: false, severity: "low", bugType: "", vulnerabilities: [], suggestedFix: "" }]) {
+    assert.deepEqual(await request(payload), { status: 200, data: payload });
+  }
+  assert.equal(mockAICalls, cases.length + 2);
 });
