@@ -278,3 +278,31 @@ test("malformed AI responses cannot crash the scanner or produce misleading tick
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });
+
+test("AI findings outside the scanned source cannot become tracker tickets", { timeout: 30000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const fixture = {
+    hasBugs: true, severity: "medium", bugType: "Fixture", summary: "Synthetic location",
+    explanation: "Synthetic explanation", suggestedFix: "export const ok = 1;",
+    metrics: { securityScore: 50, performanceRating: 50, readabilityScore: 50, complexityScore: 50 },
+  };
+  try {
+    await openScanner(page);
+    await codeInput(page).fill("export const first = 1;\nexport const second = 2;");
+    let line = 3;
+    await page.route("**/api/analyze", route => route.fulfill({ json: {
+      ...fixture, vulnerabilities: [{ line, issue: "Synthetic line finding", suggestion: "Fixture suggestion" }],
+    }}));
+    const error = page.getByText("Invalid AI diagnostics response received.", { exact: true });
+    const ticket = page.locator("#create-tracker-ticket-btn");
+    await page.locator("#trigger-analysis-btn").click();
+    await error.or(ticket).waitFor({ timeout: 3000 });
+    assert.equal(await ticket.count(), 0, "out-of-source finding must not offer a tracker ticket");
+    assert.equal(await error.count(), 1);
+    line = 2;
+    await page.locator("#retry-diagnostics-btn").click();
+    await ticket.waitFor({ timeout: 3000 });
+    assert.equal(await error.count(), 0);
+    await page.getByText("Synthetic line finding", { exact: true }).waitFor();
+  } finally { await page.close(); }
+});
