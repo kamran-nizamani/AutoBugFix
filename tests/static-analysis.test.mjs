@@ -233,3 +233,27 @@ test("AI analyzer rejects malformed provider JSON instead of returning a success
   }
   assert.equal(mockAICalls, cases.length + 2);
 });
+
+test("AI finding locations must refer to lines in the submitted source", async () => {
+  const fixture = {
+    hasBugs: true, severity: "medium", bugType: "Fixture", summary: "Synthetic finding",
+    explanation: "Synthetic explanation", suggestedFix: "export const ok = 1;",
+    vulnerabilities: [], metrics: { securityScore: 50, performanceRating: 50, readabilityScore: 50, complexityScore: 50 },
+  };
+  process.env.AI_API_KEY = "offline-fixture-not-a-real-key";
+  const outcomes = [];
+  for (const [code, lines] of [["const x = 1;", 1], ["const x = 1;\n", 2], ["const x = 1;\r\nconst y = 2;", 2],
+    ["const x = 1;\rconst y = 2;", 2], ["const x = 1;\u2028const y = 2;\u2029const z = 3;", 3]]) {
+    for (const line of [lines, lines + 1]) {
+      mockAIText = JSON.stringify({ ...fixture, vulnerabilities: [{ line, issue: "Fixture issue", suggestion: "Fixture suggestion" }] });
+      const response = await fetch(url.replace(/\/static$/, ""), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ language: "javascript", code }),
+      });
+      const data = await response.json();
+      outcomes.push({ status: response.status, line, lines });
+      if (response.status === 502) assert.match(data.detail, /Invalid AI diagnostics response/);
+    }
+  }
+  assert.deepEqual(outcomes.map(x => x.status), [200,502,200,502,200,502,200,502,200,502], JSON.stringify(outcomes));
+});
