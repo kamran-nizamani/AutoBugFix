@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Play, Sparkles, Shield, Zap, BookOpen, Layers, Check, Copy, Ticket } from "lucide-react";
 import { motion } from "motion/react";
 import { AIAnalysisResult, Severity } from "../types";
-import { isAIAnalysisResult } from "../lib/ai-analysis-result";
+import { countSourceLines, isAIAnalysisResult } from "../lib/ai-analysis-result";
 import type { StaticAnalysisResult } from "../lib/static-analysis";
 
 interface AIBugDetectorProps {
@@ -139,7 +139,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
         if (!isStaticResult(data, language)) throw new Error("Invalid static diagnostics response received.");
         setStaticResult(data);
       } else {
-        if (!isAIAnalysisResult(data)) throw new Error("Invalid AI diagnostics response received.");
+        if (!isAIAnalysisResult(data, countSourceLines(code))) throw new Error("Invalid AI diagnostics response received.");
         setResult(data);
       }
     } catch (err: any) {
