@@ -4,7 +4,7 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI as AIClient, Type } from "@google/genai";
 import dotenv from "dotenv";
 import { MongoClient, type Db } from "mongodb";
-import { isAIAnalysisResult } from "./src/lib/ai-analysis-result";
+import { countSourceLines, isAIAnalysisResult } from "./src/lib/ai-analysis-result";
 import { analyzeStaticCode, MAX_STATIC_CODE_LENGTH } from "./src/lib/static-analysis";
 
 dotenv.config({ path: [".env.local", ".env"] });
@@ -996,6 +996,7 @@ app.post("/api/analyze", async (req, res) => {
       profileInstruction = "Provide a general audit including logic bugs, potential edge cases, security, and performance.";
     }
 
+    const sourceLines = countSourceLines(code);
     const prompt = `You are an elite, senior compiler engineer and security researcher.
 Analyze the provided code written in ${language || "the auto-detected language"}.
 ${profileInstruction}
@@ -1007,7 +1008,7 @@ Provide ONLY valid JSON output with the following fields:
 - summary: string
 - explanation: string
 - suggestedFix: string
-- vulnerabilities: [{ line: positive integer, issue: string, suggestion: string }] (empty if hasBugs is false)
+- vulnerabilities: [{ line: 1-based source line number (1 through ${sourceLines}), issue: string, suggestion: string }] (empty if hasBugs is false)
 - metrics: { securityScore: number, performanceRating: number, readabilityScore: number, complexityScore: number } (each from 0 to 100)
 
 Do not include any additional wrapper text or commentary.`;
@@ -1024,7 +1025,7 @@ Do not include any additional wrapper text or commentary.`;
       return sendAIError(res, parseError, text);
     }
 
-    if (!isAIAnalysisResult(parsed)) {
+    if (!isAIAnalysisResult(parsed, sourceLines)) {
       return sendAIError(res, "Invalid AI diagnostics response received.");
     }
 
