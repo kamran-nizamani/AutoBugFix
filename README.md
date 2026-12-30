@@ -290,10 +290,9 @@ and inconsistent truncation instead of displaying a misleading clean result or
 crashing. A rejected response can be retried with the same code and language. The AI scan
 also validates provider JSON at the API boundary and validates successful
 responses again in the browser. Missing fields, mismatched types, unknown
-severity, nonpositive finding lines, inconsistent no-bug findings, and metrics
+severity, finding lines outside the submitted source, inconsistent no-bug findings, and metrics
 outside 0–100 produce a retryable error rather than a ticket or clean report.
-AI scores and suggested refactors remain unverified model advice; no source is
-compiled or tested by the AI scan.
+AI finding locations are restricted to the exact source snapshot (CRLF counts as one line break, and a trailing break includes an empty line). This does not prove that an in-range location or finding is correct. AI scores and suggested refactors remain unverified model advice; no source is compiled or tested by the AI scan.
 
 To test both built scanner HTTP endpoints without any AI or database credentials (the AI provider SDK is stubbed in the test process):
 ```sh
