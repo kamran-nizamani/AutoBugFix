@@ -325,3 +325,56 @@ test("binding syntax findings reach the scanner with the exact line and clear on
     await page.close();
   }
 });
+
+test("static findings must refer to a position in the submitted editor snapshot", { timeout: 30000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const source = 'export const first = "😀";\nexport const second = 2;';
+  const lines = source.split("\n");
+  const error = page.getByText("Invalid static diagnostics response received.", { exact: true });
+  const cases = [
+    { line: 3, column: 1 },
+    { line: 1, column: lines[0].length + 2 },
+    { line: 2, column: lines[1].length + 2 },
+  ];
+  try {
+    await openScanner(page);
+    await codeInput(page).fill(source);
+    const accepted = [];
+    for (const location of cases) {
+      const handler = route => route.fulfill({ json: {
+        language: "javascript", truncated: false,
+        diagnostics: [{ ...location, kind: "syntax", code: 1109, message: "Out-of-source fixture" }],
+      } });
+      await page.route("**/api/analyze/static", handler);
+      try {
+        await staticButton(page).click();
+        await error.or(diagnostics(page)).waitFor({ timeout: 3000 });
+        if (await error.count() === 0) accepted.push(location);
+        else {
+          assert.equal(await diagnostics(page).count(), 0);
+          assert.equal(await page.getByText("Out-of-source fixture").count(), 0);
+        }
+      } finally {
+        await page.unroute("**/api/analyze/static", handler);
+      }
+      if (await error.count()) await page.locator("#retry-diagnostics-btn").click();
+      else await staticButton(page).click();
+      await empty(page).waitFor({ timeout: 3000 });
+    }
+    assert.deepEqual(accepted, [], "impossible positions accepted as successful findings");
+    // The real compiler may point to EOF or a line break, not just a character.
+    for (const [code, expectedLine, expectedColumn, expectedCode = 1109] of [
+      ['export const first = "😀";\nexport const broken =', 2, 'export const broken ='.length + 1],
+      ['export const broken =\n', 1, 'export const broken ='.length + 1],
+      ['export function f() {\n', 2, 1, 1005],
+      ['export function f() {\r\n', 2, 1, 1005],
+      ['export const first = "😀"; export const broken =', 1, 'export const first = "😀"; export const broken ='.length + 1],
+      ['export const first = 1;\u2028export const second = 2;\u2029export const broken =', 3, 'export const broken ='.length + 1],
+    ]) {
+      await codeInput(page).fill(code);
+      await staticButton(page).click();
+      await page.getByText(`Line ${expectedLine}, column ${expectedColumn} · syntax · TS${expectedCode}`, { exact: true }).waitFor({ timeout: 5000 });
+      assert.equal(await error.count(), 0);
+    }
+  } finally { await page.close(); }
+});
