@@ -257,3 +257,45 @@ test("AI finding locations must refer to lines in the submitted source", async (
   }
   assert.deepEqual(outcomes.map(x => x.status), [200,502,200,502,200,502,200,502,200,502], JSON.stringify(outcomes));
 });
+
+test("reports uninitialized and repeated binding declarations in virtual modules", async () => {
+  const cases = [
+    ["export const missing;", 1155, [1]],
+    ["export function f() {\n  const missing;\n  return missing;\n}", 1155, [2]],
+    ["export let [a, b];", 1182, [1]],
+    ["export const x = 1;\nexport const x = 2;", 2451, [1, 2]],
+    ["export function f() {\n  let x = 1;\n  let x = 2;\n  return x;\n}", 2451, [2, 3]],
+  ];
+  const failures = [];
+  for (const language of ["javascript", "typescript"]) {
+    for (const [code, expected, lines] of cases) {
+      const { status, data } = await scan({ language, code });
+      assert.equal(status, 200);
+      const matches = data.diagnostics.filter(d => d.kind === "syntax" && d.code === expected);
+      if (JSON.stringify(matches.map(d => d.line)) !== JSON.stringify(lines) ||
+          !matches.every(d => d.column > 0) || !data.diagnostics.every(d => d.kind === "syntax")) {
+        failures.push({ language, code, expected, lines, actual: data.diagnostics });
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
+test("legal shadowing, repeated var, loop declarations and TypeScript declaration merging remain supported", async () => {
+  const common = "export function f(items) { let x = 1; { let x = 2; console.log(x); } for (const item of items) console.log(item); for (const key in items) console.log(key); return x; }\nexport var count = 1; export var count = 2;";
+  for (const language of ["javascript", "typescript"]) {
+    const { status, data } = await scan({ language, code: common });
+    assert.equal(status, 200);
+    assert.deepEqual(data.diagnostics, []);
+  }
+  const result = await scan({ language: "typescript", code: "export declare const value: number;\nexport interface Item { x: number } export interface Item { y: number }\nexport function f(x: number): number; export function f(x: number) { return x; }" });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.data.diagnostics, []);
+});
+
+test("binding grammar errors take precedence over unused diagnostics", async () => {
+  const { status, data } = await scan({ language: "typescript", code: "const unused = 1;\nexport const missing;" });
+  assert.equal(status, 200);
+  assert.ok(data.diagnostics.some(d => d.kind === "syntax" && d.code === 1155));
+  assert.ok(data.diagnostics.every(d => d.kind === "syntax"));
+});
