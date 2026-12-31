@@ -16,9 +16,14 @@ export interface StaticAnalysisResult {
   truncated: boolean;
 }
 
-// The compiler reports these invalid control-flow placements during semantic
-// checking, not parsing. They are grammar errors in the virtual ES module.
-const CONTROL_FLOW_SYNTAX_CODES = new Set([1104, 1105, 1107, 1108, 1115, 1163, 1308]);
+// The compiler reports selected control-flow and binding grammar errors
+// during semantic checking, not parsing. Do not include general type errors.
+const SEMANTIC_SYNTAX_CODES = new Set([
+  1104, 1105, 1107, 1108, 1115, 1163, 1308,
+  1155, // const without initializer
+  1182, // destructuring without initializer
+  2451, // block-scoped redeclaration
+]);
 const UNUSED_CODES = new Set([6133, 6192, 6196, 6198, 6199]);
 const UNREACHABLE_CODE = 7027;
 const DUPLICATE_PROPERTY_CODE = 1117;
@@ -59,7 +64,7 @@ export function analyzeStaticCode(code: string, language: StaticLanguage): Stati
   // succeeded, reuse the semantic diagnostics for targeted grammar checks.
   const semanticDiagnostics = parserDiagnostics.length ? [] : program.getSemanticDiagnostics(file);
   const syntax = parserDiagnostics.length ? parserDiagnostics
-    : semanticDiagnostics.filter(d => CONTROL_FLOW_SYNTAX_CODES.has(d.code));
+    : semanticDiagnostics.filter(d => SEMANTIC_SYNTAX_CODES.has(d.code));
   const diagnostics = syntax.length
     ? syntax.map(d => ({ d, kind: "syntax" as const }))
     : semanticDiagnostics
