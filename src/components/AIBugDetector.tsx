@@ -44,17 +44,22 @@ const DEFAULT_SAMPLE_CODE = `function processTransactions(transactions) {
 
 // A 2xx JSON response is not a successful scan unless it satisfies the
 // scanner contract for the requested language. Keep the compiler server-side.
-function isStaticResult(value: unknown, language: string): value is StaticAnalysisResult {
+function isStaticResult(value: unknown, language: string, source: string): value is StaticAnalysisResult {
   if (!value || typeof value !== "object") return false;
   const data = value as Record<string, unknown>;
   if (data.language !== language || (language !== "javascript" && language !== "typescript") ||
       typeof data.truncated !== "boolean" || !Array.isArray(data.diagnostics) ||
       data.diagnostics.length > 100 || (data.truncated && data.diagnostics.length !== 100)) return false;
-  const positiveInteger = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+  // TypeScript reports one-based UTF-16 offsets. A parser diagnostic can
+  // legitimately point just past the final character (for example at EOF).
+  const lines = source.split(/\r\n|[\r\n\u2028\u2029]/u);
+  const positiveInteger = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
   return data.diagnostics.every((item: unknown) => {
     if (!item || typeof item !== "object") return false;
     const finding = item as Record<string, unknown>;
-    return positiveInteger(finding.line) && positiveInteger(finding.column) && positiveInteger(finding.code) &&
+    return positiveInteger(finding.line) && finding.line <= lines.length &&
+      positiveInteger(finding.column) && finding.column <= lines[finding.line - 1].length + 1 &&
+      positiveInteger(finding.code) &&
       typeof finding.message === "string" && finding.message.trim().length > 0 &&
       (finding.kind === "syntax" || finding.kind === "unused" ||
         finding.kind === "duplicate-property" || finding.kind === "unreachable");
@@ -136,7 +141,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
       }
 
       if (mode === "static") {
-        if (!isStaticResult(data, language)) throw new Error("Invalid static diagnostics response received.");
+        if (!isStaticResult(data, language, code)) throw new Error("Invalid static diagnostics response received.");
         setStaticResult(data);
       } else {
         if (!isAIAnalysisResult(data, countSourceLines(code))) throw new Error("Invalid AI diagnostics response received.");
