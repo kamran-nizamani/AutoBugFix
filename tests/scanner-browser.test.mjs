@@ -306,3 +306,22 @@ test("AI findings outside the scanned source cannot become tracker tickets", { t
     await page.getByText("Synthetic line finding", { exact: true }).waitFor();
   } finally { await page.close(); }
 });
+
+test("binding syntax findings reach the scanner with the exact line and clear on correction", { timeout: 30000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  try {
+    await openScanner(page);
+    await codeInput(page).fill("export const missing;");
+    await staticButton(page).click();
+    await diagnostics(page).waitFor();
+    await page.getByText(/Line 1, column 14 · syntax · TS1155/).waitFor({ timeout: 3000 });
+    await codeInput(page).fill("export const x = 1;\nexport const x = 2;");
+    await staticButton(page).click();
+    await page.getByText("Line 2, column 14 · syntax · TS2451", { exact: true }).waitFor({ timeout: 3000 });
+    await codeInput(page).fill("export const x = 1;\nexport const y = 2;");
+    await staticButton(page).click();
+    await empty(page).waitFor();
+  } finally {
+    await page.close();
+  }
+});
