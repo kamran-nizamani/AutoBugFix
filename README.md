@@ -285,9 +285,12 @@ project type check, or assess security/performance. On a hosted deployment the
 source is still sent to the application's server. A clean result is not proof
 of correctness. Existing AI scanning remains available separately.
 
-The browser rejects malformed successful static responses, wrong-language results
-and inconsistent truncation instead of displaying a misleading clean result or
-crashing. A rejected response can be retried with the same code and language. The AI scan
+The browser rejects malformed successful static responses, wrong-language results,
+out-of-source line/column positions and inconsistent truncation instead of
+displaying misleading diagnostics or crashing. Static finding positions use
+one-based lines and UTF-16 columns in the exact submitted source, including the
+end-of-line or end-of-file position and a trailing empty line. A rejected response
+can be retried with the same code and language. The AI scan
 also validates provider JSON at the API boundary and validates successful
 responses again in the browser. Missing fields, mismatched types, unknown
 severity, finding lines outside the submitted source, inconsistent no-bug findings, and metrics
