@@ -8,6 +8,7 @@ AI Bug Detection & Management Platform — a full-stack developer tool combining
 - **AI Automated Triage** — AI-generated severity/priority classification and root-cause analysis for incoming bugs
 - **AI Crash Diagnostics** — paste console logs/stack traces and get an AI-generated root-cause explanation
 - **AI Code Scanner** — OWASP-style security auditing of pasted source files
+- **Static Scan (JS/TS)** — provider-free syntax, unused-declaration, duplicate-object-property and unreachable-statement diagnostics with line/column locations; never executes source or resolves imports
 - **Sandbox / Debugging Lab** — side-by-side vulnerable vs. remediated code samples with AI deep-dive explanations
 - **Sprint Planner** — sprints, milestones, and burndown tracking
 - **Productivity AI** — generates PR templates, test scaffolding, and Conventional Commit messages
@@ -268,3 +269,38 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 [MIT](LICENSE)
+
+
+### Deterministic static scan
+
+Choose JavaScript or TypeScript in the scanner, then click **Static Scan (JS/TS)**.
+Changing source, language, or the analysis profile clears prior diagnostics and abandons
+the pending browser request. Results belong to the submitted editor snapshot; edit and
+scan again to get current diagnostics. This does not guarantee cancellation of server
+work already started, including AI provider calls.
+The server analyzes a single module (up to 20,000 characters), reports up to 100
+syntax, unused-declaration, duplicate-object-property or compiler-proven unreachable-statement findings and flags truncated output. Syntax includes selected compiler grammar errors for misplaced return, break, continue, yield and await, as well as missing const/destructuring initializers (TS1155/TS1182) and block-scoped redeclarations (TS2451) in the virtual ES module, even when its parser succeeds. It also reports multiple default exports (TS2528), multiple constructor implementations (TS2392), and the reserved private name `#constructor` (TS18012). Legal nested shadowing, repeated var declarations, loop bindings, TypeScript ambient declarations/merging and constructor overload signatures retain their behavior. This is not exhaustive grammar or type validation. Duplicate properties are compiler-reported repeats of literal object keys (TS1117), not arbitrary duplicate code or runtime key collisions. Unreachable means TypeScript compiler control-flow diagnostics (TS7027), such as code after an unconditional return or throw, not general dead-code or cross-file logic detection. Compiler suppression directives may affect diagnostics. It does not
+send the source to an AI provider, execute it, resolve imports, perform a full
+project type check, or assess security/performance. On a hosted deployment the
+source is still sent to the application's server. A clean result is not proof
+of correctness. Existing AI scanning remains available separately.
+
+The browser rejects malformed successful static responses, wrong-language results,
+out-of-source line/column positions and inconsistent truncation instead of
+displaying misleading diagnostics or crashing. Static finding positions use
+one-based lines and UTF-16 columns in the exact submitted source, including the
+end-of-line or end-of-file position and a trailing empty line. A rejected response
+can be retried with the same code and language. The AI scan
+also validates provider JSON at the API boundary and validates successful
+responses again in the browser. Missing fields, mismatched types, unknown
+severity, finding lines outside the submitted source, inconsistent no-bug findings, and metrics
+outside 0–100 produce a retryable error rather than a ticket or clean report.
+AI finding locations are restricted to the exact source snapshot (CRLF counts as one line break, and a trailing break includes an empty line). This does not prove that an in-range location or finding is correct. AI scores and suggested refactors remain unverified model advice; no source is compiled or tested by the AI scan.
+
+To test both built scanner HTTP endpoints without any AI or database credentials (the AI provider SDK is stubbed in the test process):
+```sh
+npm run build
+npm run test:static
+```
+
+Run the scanner browser regressions after the production build: `npx playwright install chromium` and `npm run test:browser`. They use a local server and no AI or database credentials.

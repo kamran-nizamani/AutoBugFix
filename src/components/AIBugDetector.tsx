@@ -1,7 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Play, Sparkles, Shield, Zap, BookOpen, Layers, Check, Copy, Ticket } from "lucide-react";
 import { motion } from "motion/react";
 import { AIAnalysisResult, Severity } from "../types";
+import { countSourceLines, isAIAnalysisResult } from "../lib/ai-analysis-result";
+import type { StaticAnalysisResult } from "../lib/static-analysis";
 
 interface AIBugDetectorProps {
   onAddTicket: (ticketData: {
@@ -40,30 +42,79 @@ const DEFAULT_SAMPLE_CODE = `function processTransactions(transactions) {
   return processed;
 }`;
 
+// A 2xx JSON response is not a successful scan unless it satisfies the
+// scanner contract for the requested language. Keep the compiler server-side.
+function isStaticResult(value: unknown, language: string, source: string): value is StaticAnalysisResult {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  if (data.language !== language || (language !== "javascript" && language !== "typescript") ||
+      typeof data.truncated !== "boolean" || !Array.isArray(data.diagnostics) ||
+      data.diagnostics.length > 100 || (data.truncated && data.diagnostics.length !== 100)) return false;
+  // TypeScript reports one-based UTF-16 offsets. A parser diagnostic can
+  // legitimately point just past the final character (for example at EOF).
+  const lines = source.split(/\r\n|[\r\n\u2028\u2029]/u);
+  const positiveInteger = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+  return data.diagnostics.every((item: unknown) => {
+    if (!item || typeof item !== "object") return false;
+    const finding = item as Record<string, unknown>;
+    return positiveInteger(finding.line) && finding.line <= lines.length &&
+      positiveInteger(finding.column) && finding.column <= lines[finding.line - 1].length + 1 &&
+      positiveInteger(finding.code) &&
+      typeof finding.message === "string" && finding.message.trim().length > 0 &&
+      (finding.kind === "syntax" || finding.kind === "unused" ||
+        finding.kind === "duplicate-property" || finding.kind === "unreachable");
+  });
+}
+
 export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
   const [code, setCode] = useState(DEFAULT_SAMPLE_CODE);
   const [language, setLanguage] = useState("javascript");
   const [profile, setProfile] = useState<"general" | "security" | "performance" | "readability">("general");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [result, setResult] = useState<AIAnalysisResult | null>(null);
+  const [staticResult, setStaticResult] = useState<StaticAnalysisResult | null>(null);
+  const [scanMode, setScanMode] = useState<"ai" | "static">("ai");
   const [error, setError] = useState<string | null>(null);
   const [rawResponse, setRawResponse] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [ticketCreated, setTicketCreated] = useState(false);
 
-  const handleAnalyze = async () => {
-    setIsAnalyzing(true);
+  const activeRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+  }, []);
+
+  const clearDiagnostics = () => {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+    setResult(null);
+    setStaticResult(null);
+    setIsAnalyzing(false);
     setError(null);
     setRawResponse(null);
     setTicketCreated(false);
+    setCopied(false);
+  };
+
+  const staticSupported = language === "javascript" || language === "typescript";
+  const handleAnalyze = async (mode: "ai" | "static" = "ai") => {
+    if (activeRequest.current || !code.trim() || (mode === "static" && !staticSupported)) return;
+    clearDiagnostics();
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    setScanMode(mode);
+    setIsAnalyzing(true);
     try {
-      const response = await fetch("/api/analyze", {
+      const response = await fetch(mode === "static" ? "/api/analyze/static" : "/api/analyze", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, profile, language }),
+        body: JSON.stringify(mode === "static" ? { code, language } : { code, profile, language }),
       });
 
       const responseText = await response.text();
+      if (activeRequest.current !== controller) return;
       if (!response.ok) {
         let errorMessage = "Failed to analyze code. Please check your connection or key setup.";
         try {
@@ -86,14 +137,23 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
         data = JSON.parse(responseText);
       } catch {
         setRawResponse(responseText);
-        throw new Error("Invalid diagnostics response received from the AI service.");
+        throw new Error("Invalid diagnostics response received.");
       }
 
-      setResult(data);
+      if (mode === "static") {
+        if (!isStaticResult(data, language, code)) throw new Error("Invalid static diagnostics response received.");
+        setStaticResult(data);
+      } else {
+        if (!isAIAnalysisResult(data, countSourceLines(code))) throw new Error("Invalid AI diagnostics response received.");
+        setResult(data);
+      }
     } catch (err: any) {
-      setError(err.message || "An unexpected error occurred.");
+      if (activeRequest.current === controller) setError(err.message || "An unexpected error occurred.");
     } finally {
-      setIsAnalyzing(false);
+      if (activeRequest.current === controller) {
+        activeRequest.current = null;
+        setIsAnalyzing(false);
+      }
     }
   };
 
@@ -149,7 +209,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             <select
               id="language-selector"
               value={language}
-              onChange={(e) => setLanguage(e.target.value)}
+              onChange={(e) => { clearDiagnostics(); setLanguage(e.target.value); }}
               className="px-2 py-1 bg-[#0A0C10] border border-[#1E293B] rounded text-xs text-slate-300 focus:outline-hidden focus:border-cyan-400 font-mono"
             >
               <option value="javascript">JavaScript</option>
@@ -166,7 +226,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
         <div className="p-3 bg-[#0A0C10] border-b border-[#1E293B] grid grid-cols-4 gap-2">
           <button
             id="profile-general"
-            onClick={() => setProfile("general")}
+            onClick={() => { if (profile !== "general") { clearDiagnostics(); setProfile("general"); } }}
             className={`flex flex-col items-center justify-center py-2 px-1 border rounded text-center transition uppercase tracking-wider ${
               profile === "general"
                 ? "bg-[#1E293B] border-cyan-500 text-cyan-400"
@@ -178,7 +238,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
           </button>
           <button
             id="profile-security"
-            onClick={() => setProfile("security")}
+            onClick={() => { if (profile !== "security") { clearDiagnostics(); setProfile("security"); } }}
             className={`flex flex-col items-center justify-center py-2 px-1 border rounded text-center transition uppercase tracking-wider ${
               profile === "security"
                 ? "bg-[#1E293B] border-cyan-500 text-cyan-400"
@@ -190,7 +250,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
           </button>
           <button
             id="profile-performance"
-            onClick={() => setProfile("performance")}
+            onClick={() => { if (profile !== "performance") { clearDiagnostics(); setProfile("performance"); } }}
             className={`flex flex-col items-center justify-center py-2 px-1 border rounded text-center transition uppercase tracking-wider ${
               profile === "performance"
                 ? "bg-[#1E293B] border-cyan-500 text-cyan-400"
@@ -202,7 +262,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
           </button>
           <button
             id="profile-readability"
-            onClick={() => setProfile("readability")}
+            onClick={() => { if (profile !== "readability") { clearDiagnostics(); setProfile("readability"); } }}
             className={`flex flex-col items-center justify-center py-2 px-1 border rounded text-center transition uppercase tracking-wider ${
               profile === "readability"
                 ? "bg-[#1E293B] border-cyan-500 text-cyan-400"
@@ -219,24 +279,34 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
           <textarea
             id="code-input"
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(e) => { clearDiagnostics(); setCode(e.target.value); }}
             className="w-full h-full bg-[#0A0C10] text-slate-100 p-4 font-mono text-xs focus:outline-hidden resize-none leading-relaxed"
             placeholder="// Paste or write your source code here..."
           />
         </div>
 
-        <div className="p-3 bg-[#0F172A] border-t border-[#1E293B] flex items-center justify-between">
+        <div className="p-3 bg-[#0F172A] border-t border-[#1E293B] flex flex-wrap gap-2 items-center justify-between">
           <button
             id="clear-code-btn"
-            onClick={() => setCode("")}
+            onClick={() => { clearDiagnostics(); setCode(""); }}
             className="px-3 py-1.5 text-slate-400 hover:text-white text-xs font-bold uppercase tracking-wider transition"
           >
             Clear Editor
           </button>
 
           <button
+            id="trigger-static-analysis-btn"
+            onClick={() => handleAnalyze("static")}
+            disabled={isAnalyzing || !code.trim() || !staticSupported}
+            title="JavaScript/TypeScript syntax, unused declarations, duplicate object properties and unreachable statements; no AI provider"
+            className="px-3 py-2 border border-cyan-700 text-cyan-300 hover:bg-cyan-950 disabled:opacity-40 font-bold rounded text-xs"
+          >
+            Static Scan (JS/TS)
+          </button>
+
+          <button
             id="trigger-analysis-btn"
-            onClick={handleAnalyze}
+            onClick={() => handleAnalyze("ai")}
             disabled={isAnalyzing || !code.trim()}
             className="px-4 py-2 bg-white text-black hover:bg-cyan-500 disabled:bg-slate-800 disabled:text-slate-500 font-bold rounded text-xs flex items-center gap-2 uppercase tracking-widest transition cursor-pointer"
           >
@@ -248,7 +318,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             ) : (
               <>
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Scan for Bugs</span>
+                <span>AI Scan</span>
               </>
             )}
           </button>
@@ -265,7 +335,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             </div>
             <h3 className="text-sm font-bold text-white uppercase tracking-wider">Synthesizing Code Diagnostics</h3>
             <p className="text-slate-400 text-xs max-w-sm mt-2 leading-relaxed">
-              AI is auditing security vulnerabilities, performance spikes, read paths, and complexity indexes...
+              {scanMode === "static" ? "Checking syntax, unused declarations, duplicate object properties and unreachable statements without executing source code or calling AI." : "AI is auditing security vulnerabilities, performance spikes, read paths, and complexity indexes..."}
             </p>
           </div>
         ) : error ? (
@@ -291,11 +361,31 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             )}
             <button
               id="retry-diagnostics-btn"
-              onClick={handleAnalyze}
+              onClick={() => handleAnalyze(scanMode)}
               className="mt-4 px-4 py-2 bg-white text-black hover:bg-cyan-500 rounded text-xs font-bold uppercase tracking-widest transition cursor-pointer"
             >
               Retry Diagnostic Run
             </button>
+          </div>
+        ) : staticResult ? (
+          <div className="p-5 flex flex-col gap-4">
+            <h3 className="text-sm font-bold text-white uppercase tracking-wider">Static Diagnostics</h3>
+            <p className="text-xs text-slate-300">
+              {staticResult.language === "javascript" ? "JavaScript" : "TypeScript"}: {staticResult.diagnostics.length} {staticResult.truncated ? "shown (more findings exist)" : "findings"}.
+              Checks syntax, unused declarations, duplicate object properties and compiler-proven unreachable statements in a single module; no source execution, import resolution, full type check, security rating or AI provider.
+            </p>
+            {staticResult.diagnostics.length === 0 ? (
+              <p className="text-xs text-emerald-400">No supported diagnostics found. This does not prove the code is bug-free.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {staticResult.diagnostics.map((d, index) => (
+                  <li key={index} className="p-3 border border-[#1E293B] rounded bg-[#0A0C10]">
+                    <span className="text-[10px] text-cyan-400 font-mono">Line {d.line}, column {d.column} · {d.kind} · TS{d.code}</span>
+                    <p className="text-xs text-slate-200 mt-1">{d.message}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         ) : result ? (
           <div className="p-5 flex flex-col gap-6">
@@ -312,7 +402,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
                   </span>
                 </div>
                 <h3 className="text-sm font-bold text-white uppercase tracking-wider mt-3">
-                  Scan Summary: {result.hasBugs ? "Action Advised" : "Clean Compilation"}
+                  Scan Summary: {result.hasBugs ? "Action Advised" : "No Bugs Reported"}
                 </h3>
                 <p className="text-xs text-slate-300 mt-1">{result.summary}</p>
               </div>
@@ -403,7 +493,7 @@ export default function AIBugDetector({ onAddTicket }: AIBugDetectorProps) {
             {/* Side-by-Side Diff comparator */}
             <div>
               <div className="flex items-center justify-between mb-3">
-                <h4 className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Secure Refactored Result</h4>
+                <h4 className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">AI Suggested Refactor</h4>
                 <button
                   id="copy-fix-btn"
                   onClick={() => handleCopyCode(result.suggestedFix)}

@@ -4,6 +4,8 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI as AIClient, Type } from "@google/genai";
 import dotenv from "dotenv";
 import { MongoClient, type Db } from "mongodb";
+import { countSourceLines, isAIAnalysisResult } from "./src/lib/ai-analysis-result";
+import { analyzeStaticCode, MAX_STATIC_CODE_LENGTH } from "./src/lib/static-analysis";
 
 dotenv.config({ path: [".env.local", ".env"] });
 
@@ -953,6 +955,25 @@ app.post("/api/admin/feature-flags/toggle", (req, res) => {
 // EXISTING ENDPOINTS COMPATIBILITY
 // -------------------------------------------------------------
 
+// Deterministic, provider-free JS/TS syntax, unused-declaration and unreachable-statement checks.
+app.post("/api/analyze/static", (req, res) => {
+  const { code, language } = req.body ?? {};
+  if (typeof code !== "string" || !code.trim()) {
+    return sendError(res, 400, "Code content is required.");
+  }
+  if (code.length > MAX_STATIC_CODE_LENGTH) {
+    return sendError(res, 413, "Static scans accept up to 20,000 characters.");
+  }
+  if (language !== "javascript" && language !== "typescript") {
+    return sendError(res, 400, "Static scans support JavaScript and TypeScript only.");
+  }
+  try {
+    return res.json(analyzeStaticCode(code, language));
+  } catch {
+    return sendError(res, 422, "Unable to parse this snippet. Try a smaller, simpler file.");
+  }
+});
+
 // 1. AI Code Analyzer Route
 app.post("/api/analyze", async (req, res) => {
   const { code, profile, language } = req.body;
@@ -975,19 +996,20 @@ app.post("/api/analyze", async (req, res) => {
       profileInstruction = "Provide a general audit including logic bugs, potential edge cases, security, and performance.";
     }
 
+    const sourceLines = countSourceLines(code);
     const prompt = `You are an elite, senior compiler engineer and security researcher.
 Analyze the provided code written in ${language || "the auto-detected language"}.
 ${profileInstruction}
 
 Provide ONLY valid JSON output with the following fields:
 - hasBugs: boolean
-- severity: string
+- severity: one of low, medium, high, critical
 - bugType: string
 - summary: string
 - explanation: string
 - suggestedFix: string
-- vulnerabilities: [{ line: number, issue: string, suggestion: string }]
-- metrics: { securityScore: number, performanceRating: number, readabilityScore: number, complexityScore: number }
+- vulnerabilities: [{ line: 1-based source line number (1 through ${sourceLines}), issue: string, suggestion: string }] (empty if hasBugs is false)
+- metrics: { securityScore: number, performanceRating: number, readabilityScore: number, complexityScore: number } (each from 0 to 100)
 
 Do not include any additional wrapper text or commentary.`;
 
@@ -1001,6 +1023,10 @@ Do not include any additional wrapper text or commentary.`;
       parsed = JSON.parse(text);
     } catch (parseError) {
       return sendAIError(res, parseError, text);
+    }
+
+    if (!isAIAnalysisResult(parsed, sourceLines)) {
+      return sendAIError(res, "Invalid AI diagnostics response received.");
     }
 
     return res.json(parsed);
