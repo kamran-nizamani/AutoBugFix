@@ -299,3 +299,42 @@ test("binding grammar errors take precedence over unused diagnostics", async () 
   assert.ok(data.diagnostics.some(d => d.kind === "syntax" && d.code === 1155));
   assert.ok(data.diagnostics.every(d => d.kind === "syntax"));
 });
+
+test("reports duplicate default exports, constructor implementations and reserved private constructor names", async () => {
+  // The Node parser rejects the JavaScript equivalents without executing them.
+  const { spawnSync } = await import("node:child_process");
+  const cases = [
+    ["export default 1;\nexport default 2;", 2528, [1, 2]],
+    ["export class C {\n  constructor() {}\n  constructor() {}\n}", 2392, [2, 3]],
+    ["export class C {\n  #constructor;\n}", 18012, [2]],
+  ];
+  const failures = [];
+  for (const [code, expected, lines] of cases) {
+    const check = spawnSync(process.execPath, ["--input-type=module", "--check"], { input: code, encoding: "utf8" });
+    assert.equal(check.status, 1, check.stderr);
+    assert.match(check.stderr, /SyntaxError/);
+    for (const language of ["javascript", "typescript"]) {
+      const { status, data } = await scan({ language, code });
+      assert.equal(status, 200);
+      const matches = data.diagnostics.filter(d => d.kind === "syntax" && d.code === expected);
+      if (JSON.stringify(matches.map(d => d.line)) !== JSON.stringify(lines) ||
+          !matches.every(d => d.column > 0) || !data.diagnostics.every(d => d.kind === "syntax")) {
+        failures.push({ language, code, expected, lines, actual: data.diagnostics });
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
+test("single default exports, separate constructors and TypeScript constructor overloads remain valid", async () => {
+  const common = "export default class C { #constructorName = 1; constructor() {} read() { return this.#constructorName; } }\nexport class D { constructor() {} }";
+  for (const language of ["javascript", "typescript"]) {
+    const { status, data } = await scan({ language, code: common });
+    assert.equal(status, 200);
+    assert.deepEqual(data.diagnostics, []);
+  }
+  const code = "export class C { constructor(value: string); constructor(value: number); constructor(value: string | number) { console.log(value); } }";
+  const { status, data } = await scan({ language: "typescript", code });
+  assert.equal(status, 200);
+  assert.deepEqual(data.diagnostics, []);
+});
