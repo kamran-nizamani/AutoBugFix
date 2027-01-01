@@ -23,6 +23,9 @@ const SEMANTIC_SYNTAX_CODES = new Set([
   1155, // const without initializer
   1182, // destructuring without initializer
   2451, // block-scoped redeclaration
+  2528, // multiple default exports
+  2392, // multiple constructor implementations (not overload signatures)
+  18012, // reserved private constructor name
 ]);
 const UNUSED_CODES = new Set([6133, 6192, 6196, 6198, 6199]);
 const UNREACHABLE_CODE = 7027;
